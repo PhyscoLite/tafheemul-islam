@@ -164,7 +164,7 @@ export function Donate() {
                     </p>
                   </div>
                   <div className="bg-white p-4 md:p-6 border border-gray-200 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.08)] max-w-[240px] md:max-w-[280px] w-full mx-auto transform transition-transform hover:scale-[1.02]">
-                    <img src="https://res.cloudinary.com/dm3scoj2q/image/upload/v1781158067/qr_idvntu.webp" alt="Donation QR Code" className="w-full h-auto aspect-[9/16] object-contain rounded-xl" />
+                    <img src="https://res.cloudinary.com/dikiz5ek1/image/upload/v1798531729/tafheemul-islam/site/donation-qr.webp" alt="Donation QR Code" className="w-full h-auto aspect-[9/16] object-contain rounded-xl" />
                   </div>
                   <p className="text-[#12372a] font-semibold text-sm md:text-base border border-green-200 bg-green-50 px-6 py-2.5 rounded-full inline-flex items-center gap-2">
                     <ShieldCheck className="w-5 h-5 text-green-600" /> Safe, Secure, and Direct

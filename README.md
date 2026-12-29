@@ -20,7 +20,7 @@ React + Vite + Tailwind site, hosted on Vercel, with Supabase as the whole backe
 Steps 1 and 2 are done on the live project (`hqdwjracjvqujyemgsxd`).
 
 1. Apply `supabase/migrations/`, then `supabase/seed.sql` (gallery and partner rows; the media files
-   themselves are in the storage buckets).
+   themselves are on Cloudinary).
 2. Deploy the `submit-form` function with JWT verification off.
 3. Edge Functions -> Secrets: set `GMAIL_USER` and `GMAIL_APP_PASSWORD` (a Google App Password,
    not the normal Gmail password). Optional: `NOTIFY_EMAIL` to send notifications elsewhere.
@@ -41,8 +41,10 @@ It needs one secret in Supabase (Edge Functions -> Secrets):
     CLOUDINARY_URL=cloudinary://<api key>:<api secret>@<cloud name>
 
 Never put it in `.env` or Vercel. For PDFs, also turn on "Allow delivery of PDF and ZIP files" in
-Cloudinary's Security settings. Files from before this change stay in the Supabase buckets and keep
-working: a row holds either a full Cloudinary URL or a bare file name in a bucket.
+Cloudinary's Security settings. The gallery and partner files from before this
+change were copied to Cloudinary on 29 December 2026; the Supabase buckets keep the old copies as a
+backup. A bare file name in a row still opens from its bucket. The logo, home photo, icon and donation
+QR code are in the `tafheemul-islam/site` folder on Cloudinary: do not delete them there.
 
 ## ID cards
 

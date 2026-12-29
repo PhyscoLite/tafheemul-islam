@@ -12,7 +12,7 @@ export function Navbar() {
           <img
             alt="Tafheem-ul-Islam"
             className="h-8 sm:h-10 object-contain rounded-lg"
-            src="https://res.cloudinary.com/dm3scoj2q/image/upload/v1780897979/T_logo_n_p9vebn.png"
+            src="https://res.cloudinary.com/dikiz5ek1/image/upload/v1798531729/tafheemul-islam/site/logo.png"
           />
         </Link>
         <div className="hidden lg:flex gap-8 items-center">

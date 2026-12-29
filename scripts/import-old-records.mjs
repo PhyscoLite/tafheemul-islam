@@ -69,14 +69,22 @@ function readEnv() {
   return env;
 }
 
+// Remembered in the backup folder, because the old page disappears once the domain moves.
+const OLD_KEY_FILE = "old-site-backup/old-public-key.txt";
+
 async function oldPublicKey() {
   if (process.env.OLD_ANON_KEY) return process.env.OLD_ANON_KEY;
-  const html = await (await fetch(OLD_BUNDLE_PAGE)).text();
-  const script = html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
-  const js = script && (await (await fetch(new URL(script, OLD_BUNDLE_PAGE))).text());
+  const readPage = async (url) => (await fetch(url)).text();
+  const script = (await readPage(OLD_BUNDLE_PAGE).catch(() => "")).match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
+  const js = script && (await readPage(new URL(script, OLD_BUNDLE_PAGE)).catch(() => ""));
   const key = js?.includes(OLD_URL) && js.match(/eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/)?.[0];
-  if (!key) throw new Error("Could not read the old site's public key. Set OLD_ANON_KEY and run again.");
-  return key;
+  if (key) {
+    fs.mkdirSync("old-site-backup", { recursive: true });
+    fs.writeFileSync(OLD_KEY_FILE, key);
+    return key;
+  }
+  if (fs.existsSync(OLD_KEY_FILE)) return fs.readFileSync(OLD_KEY_FILE, "utf8").trim();
+  throw new Error("Could not read the old site's public key. Set OLD_ANON_KEY and run again.");
 }
 
 async function signIn(label, url, key, schema, knownEmail) {

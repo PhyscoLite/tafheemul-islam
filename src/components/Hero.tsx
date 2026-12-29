@@ -27,7 +27,7 @@ export function Hero() {
         <img
           alt="Empowering Communities in Kashmir"
           className="w-full h-full object-cover"
-          src="https://res.cloudinary.com/dm3scoj2q/image/upload/v1780988191/hero_section_image_ngo_wxxaqr.webp"
+          src="https://res.cloudinary.com/dikiz5ek1/image/upload/v1798531729/tafheemul-islam/site/hero.webp"
         />
         
         {/* Floating Glass Card */}

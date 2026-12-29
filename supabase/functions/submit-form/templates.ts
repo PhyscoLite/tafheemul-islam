@@ -27,7 +27,7 @@ export const donorEmail = (d: { name: string }) => `<!DOCTYPE html>
               <tr>
                 <td bgcolor="#ffffff" style="padding:12px 20px;border-radius:12px;">
                   <img
-                    src="https://res.cloudinary.com/dm3scoj2q/image/upload/v1780897979/T_logo_n_p9vebn.png"
+                    src="https://res.cloudinary.com/dikiz5ek1/image/upload/v1798531729/tafheemul-islam/site/logo.png"
                     alt="Tafheem-ul-Islam Trust"
                     width="180"
                     style="display:block;border:0;outline:none;text-decoration:none;height:auto;max-width:180px;">

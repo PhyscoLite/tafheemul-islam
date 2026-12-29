@@ -649,7 +649,7 @@ function OfflineDonationsTab({ showToast }: { showToast: (msg: string, type: "su
           <table style="border-collapse:collapse;">
             <tr>
               <td style="vertical-align:middle;padding-right:14px;">
-                <img src="https://res.cloudinary.com/dm3scoj2q/image/upload/v1780897979/T_logo_n_p9vebn.png" crossorigin="anonymous" alt="logo" style="height:54px;width:auto;max-width:160px;object-fit:contain;border-radius:12px;background:#fff;padding:8px 14px;display:block;" />
+                <img src="https://res.cloudinary.com/dikiz5ek1/image/upload/v1798531729/tafheemul-islam/site/logo.png" crossorigin="anonymous" alt="logo" style="height:54px;width:auto;max-width:160px;object-fit:contain;border-radius:12px;background:#fff;padding:8px 14px;display:block;" />
               </td>
               <td style="vertical-align:middle;">
                 <div style="font-size:20px;font-weight:800;color:#12372a;line-height:24px;">Tafheem-ul-Islam Trust</div>

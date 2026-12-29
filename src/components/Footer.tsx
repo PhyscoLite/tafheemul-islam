@@ -10,7 +10,7 @@ export function Footer() {
             <img
               alt="Tafheem-ul-Islam"
               className="h-10 md:h-12 object-contain rounded-lg"
-              src="https://res.cloudinary.com/dm3scoj2q/image/upload/v1780897979/T_logo_n_p9vebn.png"
+              src="https://res.cloudinary.com/dikiz5ek1/image/upload/v1798531729/tafheemul-islam/site/logo.png"
             />
           </div>
           <p className="text-gray-600 max-w-sm leading-relaxed">

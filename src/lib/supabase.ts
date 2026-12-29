@@ -66,23 +66,31 @@ export type Partner = {
     created_at: string;
 };
 
-export function getGalleryImageUrl(filePath: string) {
-    const { data } = supabase.storage.from(GALLERY_BUCKET).getPublicUrl(filePath);
-    return data.publicUrl;
+// New uploads are stored as full Cloudinary URLs; older rows hold a file name in a Supabase bucket.
+function mediaUrl(bucket: string, path: string) {
+    return path.startsWith("https://") ? path : supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl;
 }
 
-export function getGalleryVideoUrl(filePath: string) {
-    const { data } = supabase.storage.from(GALLERY_VIDEO_BUCKET).getPublicUrl(filePath);
-    return data.publicUrl;
-}
+// Cloudinary picks the smallest format each browser supports, which also makes iPhone HEIC photos viewable.
+const imageUrl = (bucket: string, path: string) =>
+    mediaUrl(bucket, path).replace("/image/upload/", "/image/upload/c_limit,f_auto,q_auto,w_1600/");
 
-// PDFs live in the same gallery-images bucket as images.
-export function getGalleryPdfUrl(filePath: string) {
-    const { data } = supabase.storage.from(GALLERY_BUCKET).getPublicUrl(filePath);
-    return data.publicUrl;
-}
+export const getGalleryImageUrl = (path: string) => imageUrl(GALLERY_BUCKET, path);
+export const getPartnerPhotoUrl = (path: string) => imageUrl(PARTNERS_BUCKET, path);
+export const getGalleryVideoUrl = (path: string) => mediaUrl(GALLERY_VIDEO_BUCKET, path);
+// Older PDFs live in the same bucket as images.
+export const getGalleryPdfUrl = (path: string) => mediaUrl(GALLERY_BUCKET, path);
 
-export function getPartnerPhotoUrl(filePath: string) {
-    const { data } = supabase.storage.from(PARTNERS_BUCKET).getPublicUrl(filePath);
-    return data.publicUrl;
-}
+export const ID_CARDS_TABLE = "id_cards";
+
+export type IdCard = {
+    id: string;
+    card_no: number;
+    name: string;
+    age: number;
+    address: string;
+    /** Private photo id, opened through a signed link. */
+    photo_path: string;
+    issued_on: string;
+    created_at: string;
+};

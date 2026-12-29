@@ -32,6 +32,25 @@ Steps 1 and 2 are done on the live project (`hqdwjracjvqujyemgsxd`).
 
 5. Authentication -> Sign In / Providers: turn off "Allow new users to sign up".
 
+## Media
+
+New photos, videos and PDFs go from the admin's browser straight to Cloudinary. The `media` Edge
+Function signs each upload and delete, for admins only, so the API secret never reaches the browser.
+It needs one secret in Supabase (Edge Functions -> Secrets):
+
+    CLOUDINARY_URL=cloudinary://<api key>:<api secret>@<cloud name>
+
+Never put it in `.env` or Vercel. For PDFs, also turn on "Allow delivery of PDF and ZIP files" in
+Cloudinary's Security settings. Files from before this change stay in the Supabase buckets and keep
+working: a row holds either a full Cloudinary URL or a bare file name in a bucket.
+
+## ID cards
+
+Admin panel -> ID Cards. Name, age, address and photo make a two-sided card (54 x 85.6 mm), saved in
+`public.id_cards` and downloadable as a PDF at any time. The design is in `src/lib/idCard.ts`; the
+preview and the PDF are drawn by the same code. Photos are private on Cloudinary
+(the first ones are in the private `id-card-photos` bucket), and only admins can open them.
+
 ## Old records
 
 The 44 records that existed on 29 December 2026 are already in the new database. If the old site

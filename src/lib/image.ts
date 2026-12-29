@@ -2,7 +2,7 @@ const MAX_EDGE = 1600;
 
 /**
  * Shrinks a photo to web size before upload. Phone photos are often 3-8 MB, which
- * makes the gallery slow and burns through the Supabase storage and bandwidth quota.
+ * makes the gallery slow and burns through the Cloudinary storage and bandwidth quota.
  * Returns the original file if the browser can't decode it or if it wouldn't get smaller.
  */
 export async function compressImage(file: File): Promise<File> {

@@ -19,6 +19,7 @@ import {
   Video,
   FileText,
   Users2,
+  IdCard as IdCardIcon,
 } from "lucide-react";
 import {
   supabase,
@@ -42,9 +43,8 @@ import {
   getPartnerPhotoUrl,
 } from "../lib/supabase";
 import { compressImage } from "../lib/image";
-
-// Matches the bucket limit in supabase/migrations.
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+import { deleteMedia, sizeProblem, uploadMedia } from "../lib/media";
+import { IdCardsTab } from "../components/IdCardsTab";
 
 const CATEGORIES = [
   "Awareness",
@@ -1151,26 +1151,20 @@ function PartnersTab({ showToast }: { showToast: (msg: string, type: "success" |
       return;
     }
     setUploading(true);
-    const photo = await compressImage(partnerFile);
-    const safeName = `${Date.now()}-${photo.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-    const { error: uploadError } = await supabase.storage
-      .from(PARTNERS_BUCKET)
-      .upload(safeName, photo, { cacheControl: "31536000", upsert: false });
-    if (uploadError) {
+    let photoUrl: string;
+    try {
+      photoUrl = await uploadMedia(await compressImage(partnerFile), "partner");
+    } catch (err) {
       setUploading(false);
-      if (uploadError.message.toLowerCase().includes("bucket") || uploadError.message.toLowerCase().includes("not found")) {
-        showToast(`Storage bucket "${PARTNERS_BUCKET}" not found. Please create it in Supabase Storage dashboard (set to Public).`, "error");
-      } else {
-        showToast(uploadError.message, "error");
-      }
+      showToast((err as Error).message, "error");
       return;
     }
     const { error: insertError } = await supabase
       .schema(GALLERY_SCHEMA)
       .from(PARTNERS_TABLE)
-      .insert({ name: partnerName.trim(), description: partnerDescription.trim(), photo_path: safeName });
+      .insert({ name: partnerName.trim(), description: partnerDescription.trim(), photo_path: photoUrl });
     if (insertError) {
-      await supabase.storage.from(PARTNERS_BUCKET).remove([safeName]);
+      await deleteMedia(photoUrl).catch(() => {});
       setUploading(false);
       showToast(insertError.message, "error");
       return;
@@ -1201,9 +1195,10 @@ function PartnersTab({ showToast }: { showToast: (msg: string, type: "success" |
       showToast("Could not remove — update affected 0 rows (check table UPDATE permissions).", "error");
       return;
     }
-    const { error: storageError } = await supabase.storage.from(PARTNERS_BUCKET).remove([partner.photo_path]);
-    if (storageError) {
-      showToast(`Partner removed, but photo cleanup failed: ${storageError.message}`, "error");
+    try {
+      await deleteMedia(partner.photo_path, PARTNERS_BUCKET);
+    } catch (err) {
+      showToast(`Partner removed, but photo cleanup failed: ${(err as Error).message}`, "error");
       loadPartners();
       return;
     }
@@ -1336,7 +1331,7 @@ export function AdminGalleryPage() {
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState<{ id: number; message: string; type: "success" | "error" } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"gallery" | "donors" | "contact" | "offline" | "partners">("gallery");
+  const [activeTab, setActiveTab] = useState<"gallery" | "donors" | "contact" | "offline" | "partners" | "idcards">("gallery");
 
   const [caption, setCaption] = useState("");
   const [category, setCategory] = useState(CATEGORIES[0]);
@@ -1347,10 +1342,6 @@ export function AdminGalleryPage() {
 
   const showToast = (message: string, type: "success" | "error") =>
     setToast({ id: Date.now(), message, type });
-
-  // PDFs share the images bucket; only videos get their own.
-  const bucketFor = (t: "image" | "video" | "pdf") =>
-    t === "video" ? GALLERY_VIDEO_BUCKET : GALLERY_BUCKET;
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data }) => {
@@ -1397,12 +1388,15 @@ export function AdminGalleryPage() {
       return;
     }
 
-    if (!isImage && f.size > MAX_UPLOAD_BYTES) {
-      showToast("This file is larger than 50 MB. Please choose a smaller one.", "error");
+    // Photos are checked after they have been shrunk.
+    const type = isVideo ? "video" : isPdf ? "pdf" : "image";
+    const problem = isImage ? null : sizeProblem(f, type);
+    if (problem) {
+      showToast(problem, "error");
       return;
     }
 
-    setMediaType(isVideo ? "video" : isPdf ? "pdf" : "image");
+    setMediaType(type);
     setFile(f);
 
     if (isPdf) {
@@ -1435,24 +1429,12 @@ export function AdminGalleryPage() {
 
     setUploading(true);
 
-    const upload = await compressImage(file);
-    const safeName = `${Date.now()}-${upload.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-    const bucket = bucketFor(mediaType);
-
-    const { error: uploadError } = await supabase.storage
-      .from(bucket)
-      .upload(safeName, upload, {
-        cacheControl: "31536000",
-        upsert: false,
-      });
-
-    if (uploadError) {
+    let fileUrl: string;
+    try {
+      fileUrl = await uploadMedia(await compressImage(file), mediaType);
+    } catch (err) {
       setUploading(false);
-      if (uploadError.message.toLowerCase().includes("bucket") || uploadError.message.toLowerCase().includes("not found")) {
-        showToast(`Storage bucket "${bucket}" not found. Please create it in Supabase Storage dashboard (set to Public).`, "error");
-      } else {
-        showToast(uploadError.message, "error");
-      }
+      showToast((err as Error).message, "error");
       return;
     }
 
@@ -1460,7 +1442,7 @@ export function AdminGalleryPage() {
       .schema(GALLERY_SCHEMA)
       .from(GALLERY_TABLE)
       .insert({
-        file_path: safeName,
+        file_path: fileUrl,
         caption: caption.trim(),
         category,
         sort_order: 0,
@@ -1468,7 +1450,7 @@ export function AdminGalleryPage() {
       });
 
     if (insertError) {
-      await supabase.storage.from(bucket).remove([safeName]);
+      await deleteMedia(fileUrl).catch(() => {});
       setUploading(false);
       showToast(insertError.message, "error");
       return;
@@ -1500,9 +1482,10 @@ export function AdminGalleryPage() {
     }
 
     const bucket = item.media_type === "video" ? GALLERY_VIDEO_BUCKET : GALLERY_BUCKET;
-    const { error: storageError } = await supabase.storage.from(bucket).remove([item.file_path]);
-    if (storageError) {
-      showToast(`Item removed, but file cleanup failed: ${storageError.message}`, "error");
+    try {
+      await deleteMedia(item.file_path, bucket);
+    } catch (err) {
+      showToast(`Item removed, but file cleanup failed: ${(err as Error).message}`, "error");
       loadItems();
       return;
     }
@@ -1548,12 +1531,13 @@ export function AdminGalleryPage() {
       </header>
 
       <main className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-20 py-8 md:py-12 flex flex-col gap-8">
-        <div className="mx-auto flex justify-center bg-[#0a301d] p-1 sm:p-1.5 rounded-2xl sm:rounded-full shadow-md max-w-2xl w-full gap-1 sm:gap-2 mt-4">
+        <div className="mx-auto flex justify-center bg-[#0a301d] p-1 sm:p-1.5 rounded-2xl sm:rounded-full shadow-md max-w-4xl w-full gap-1 sm:gap-2 mt-4">
           {[
             { id: "gallery", label: "Gallery", icon: ImageIcon },
             { id: "donors", label: "Donors", icon: Users },
             { id: "contact", label: "Contact", icon: MessageSquare },
             { id: "partners", label: "Partners", icon: Users2 },
+            { id: "idcards", label: "ID Cards", icon: IdCardIcon },
             { id: "offline", label: "Offline", icon: Wallet },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1562,7 +1546,7 @@ export function AdminGalleryPage() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`flex-1 py-2 sm:py-3 px-1 sm:px-5 rounded-xl sm:rounded-full font-bold text-[11px] sm:text-sm md:text-base transition-all flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2.5 outline-none leading-tight ${
+                className={`flex-1 py-2 sm:py-3 px-1 sm:px-3 rounded-xl sm:rounded-full font-bold text-[11px] sm:text-sm md:text-base transition-all whitespace-nowrap flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2.5 outline-none leading-tight ${
                   active
                     ? "bg-[#bcff5f] text-[#0a301d] shadow-md"
                     : "text-white hover:text-[#bcff5f] hover:bg-white/10"
@@ -1597,9 +1581,7 @@ export function AdminGalleryPage() {
                   <div>
                     <h2 className="font-display text-xl font-bold text-gray-900">Upload Media</h2>
                     <p className="text-sm text-gray-400 mt-1">
-                      Images → <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs">gallery-images</code>
-                      {" "}· Videos → <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs">gallery-videos</code>
-                      {" "}· PDFs → <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs">gallery-images</code>
+                      Photos and PDFs up to 10 MB, videos up to 100 MB. Files are stored on Cloudinary.
                     </p>
                   </div>
 
@@ -1811,6 +1793,8 @@ export function AdminGalleryPage() {
           {activeTab === "offline" && <OfflineDonationsTab showToast={showToast} />}
 
           {activeTab === "partners" && <PartnersTab showToast={showToast} />}
+
+          {activeTab === "idcards" && <IdCardsTab showToast={showToast} />}
         </div>
       </main>
 

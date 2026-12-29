@@ -1,0 +1,542 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent, PointerEvent } from "react";
+import { Download, IdCard as IdCardIcon, Loader2, Save, Trash2, Upload } from "lucide-react";
+import { supabase, type IdCard, GALLERY_SCHEMA, ID_CARDS_TABLE } from "../lib/supabase";
+import { deleteMedia, privatePhotoLinks, uploadMedia } from "../lib/media";
+import {
+  CARD_RATIO,
+  downloadIdCard,
+  formatCardNo,
+  formatIssueDate,
+  renderIdCard,
+  type CardSide,
+  type IdCardContent,
+} from "../lib/idCard";
+
+// Same limits as the checks in supabase/migrations.
+const MAX_NAME = 60;
+const MAX_ADDRESS = 160;
+const PHOTO_PX = 720;
+
+type ShowToast = (msg: string, type: "success" | "error") => void;
+type Crop = { zoom: number; x: number; y: number };
+
+// Slightly above centre, where the face usually is.
+const START_CROP: Crop = { zoom: 1, x: 0.5, y: 0.4 };
+
+/** Square of the source photo that `crop` selects, and the crop centre after keeping it inside the photo. */
+function cropArea(photo: ImageBitmap, crop: Crop) {
+  const side = Math.min(photo.width, photo.height) / crop.zoom;
+  const clamp = (v: number, size: number) => Math.min(Math.max(v * size, side / 2), size - side / 2);
+  const cx = clamp(crop.x, photo.width);
+  const cy = clamp(crop.y, photo.height);
+  return { left: cx - side / 2, top: cy - side / 2, side, x: cx / photo.width, y: cy / photo.height };
+}
+
+function cropPhoto(photo: ImageBitmap, crop: Crop) {
+  const { left, top, side } = cropArea(photo, crop);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = PHOTO_PX;
+  const ctx = canvas.getContext("2d")!;
+  ctx.imageSmoothingQuality = "high";
+  // JPEG has no transparency; see-through PNGs would otherwise turn black.
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, PHOTO_PX, PHOTO_PX);
+  ctx.drawImage(photo, left, top, side, side, 0, 0, PHOTO_PX, PHOTO_PX);
+  return canvas;
+}
+
+async function loadSavedCard(card: IdCard): Promise<IdCardContent> {
+  const link = (await privatePhotoLinks([card.photo_path]))[card.photo_path];
+  const res = link ? await fetch(link).catch(() => null) : null;
+  if (!res?.ok) throw new Error("Could not load the photo for this card.");
+  return {
+    cardNo: card.card_no,
+    name: card.name,
+    age: String(card.age),
+    address: card.address,
+    issuedOn: card.issued_on,
+    photo: await createImageBitmap(await res.blob()),
+  };
+}
+
+// Supabase database errors are plain objects with a message, not Error instances.
+const errorText = (e: unknown) =>
+  (e as { message?: string } | null)?.message || "Something went wrong. Please try again.";
+
+function CardFace({ side, card }: { side: CardSide; card: IdCardContent }) {
+  const [src, setSrc] = useState<HTMLCanvasElement | null>(null);
+  const ref = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let stale = false;
+    renderIdCard(side, card)
+      .then((c) => !stale && setSrc(c))
+      .catch((e) => console.error("ID card preview failed:", e));
+    return () => {
+      stale = true;
+    };
+  }, [side, card]);
+
+  useEffect(() => {
+    if (!src || !ref.current) return;
+    ref.current.width = src.width;
+    ref.current.height = src.height;
+    ref.current.getContext("2d")!.drawImage(src, 0, 0);
+  }, [src]);
+
+  return (
+    <canvas
+      ref={ref}
+      role="img"
+      aria-label={`${side === "front" ? "Front" : "Back"} of ID card${card.name ? ` for ${card.name}` : ""}`}
+      style={{ aspectRatio: CARD_RATIO }}
+      className="w-full max-w-[270px] rounded-xl bg-white shadow-lg shadow-[#0a301d]/15"
+    />
+  );
+}
+
+export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
+  const [cards, setCards] = useState<IdCard[]>([]);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [loadingCards, setLoadingCards] = useState(true);
+
+  const [name, setName] = useState("");
+  const [age, setAge] = useState("");
+  const [address, setAddress] = useState("");
+  const [photo, setPhoto] = useState<ImageBitmap | null>(null);
+  const [crop, setCrop] = useState<Crop>(START_CROP);
+  const [dragOver, setDragOver] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // The saved card on show, or null while a new one is being filled in.
+  const [saved, setSaved] = useState<{ id: string; content: IdCardContent } | null>(null);
+  const [draft, setDraft] = useState<IdCardContent>({ cardNo: null, name: "", age: "", address: "", issuedOn: null, photo: null });
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const fileInput = useRef<HTMLInputElement>(null);
+  const previewBox = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ px: number; py: number; from: Crop } | null>(null);
+
+  const loadCards = useCallback(async () => {
+    setLoadingCards(true);
+    const { data, error } = await supabase
+      .schema(GALLERY_SCHEMA)
+      .from(ID_CARDS_TABLE)
+      .select("*")
+      .eq("is_archived", false)
+      .order("card_no", { ascending: false });
+    if (error) {
+      showToast(error.message, "error");
+    } else {
+      setCards(data || []);
+      privatePhotoLinks((data || []).map((c) => c.photo_path))
+        .then(setThumbs)
+        .catch((err) => showToast(errorText(err), "error"));
+    }
+    setLoadingCards(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    loadCards();
+  }, [loadCards]);
+
+  useEffect(() => {
+    setDraft({ cardNo: null, name, age, address, issuedOn: null, photo: photo && cropPhoto(photo, crop) });
+  }, [name, age, address, photo, crop]);
+
+  const choosePhoto = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      if (!file.type.startsWith("image/")) throw new Error();
+      setPhoto(await createImageBitmap(file, { imageOrientation: "from-image" }));
+      setCrop(START_CROP);
+      setSaved(null);
+    } catch {
+      showToast("This photo could not be opened. Please choose a JPG or PNG photo.", "error");
+    }
+  };
+
+  const moveCrop = (from: Crop, dx: number, dy: number) => {
+    if (!photo) return;
+    const { side } = cropArea(photo, from);
+    const next = { ...from, x: from.x + (dx * side) / photo.width, y: from.y + (dy * side) / photo.height };
+    const { x, y } = cropArea(photo, next);
+    setCrop({ ...next, x, y });
+  };
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!photo) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { x, y } = cropArea(photo, crop);
+    drag.current = { px: e.clientX, py: e.clientY, from: { ...crop, x, y } };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    const size = e.currentTarget.clientWidth;
+    moveCrop(drag.current.from, (drag.current.px - e.clientX) / size, (drag.current.py - e.clientY) / size);
+  };
+  const onCropKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    moveCrop(crop, step[0] * 0.03, step[1] * 0.03);
+  };
+
+  // On a phone the preview sits below the form and above the list, so bring it on screen.
+  const showPreview = () => {
+    const box = previewBox.current;
+    if (!box) return;
+    const { top, bottom } = box.getBoundingClientRect();
+    if (top < 80 || bottom > window.innerHeight) box.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    const years = Number(age);
+    if (!photo) return showToast("Please add a photo.", "error");
+    if (!name.trim() || !address.trim()) return showToast("Please fill in the name and address.", "error");
+    if (!Number.isInteger(years) || years < 1 || years > 120) return showToast("Please enter an age between 1 and 120.", "error");
+
+    setSaving(true);
+    let uploaded: string | null = null;
+    try {
+      const cropped = cropPhoto(photo, crop);
+      const blob = await new Promise<Blob | null>((resolve) => cropped.toBlob(resolve, "image/jpeg", 0.9));
+      if (!blob) throw new Error("The photo could not be prepared. Please try another one.");
+
+      uploaded = await uploadMedia(blob, "id-card");
+
+      const { data, error } = await supabase
+        .schema(GALLERY_SCHEMA)
+        .from(ID_CARDS_TABLE)
+        .insert({ name: name.trim(), age: years, address: address.trim(), photo_path: uploaded })
+        .select()
+        .single<IdCard>();
+      if (error) throw error;
+      uploaded = null;
+
+      setSaved({
+        id: data.id,
+        content: {
+          cardNo: data.card_no,
+          name: data.name,
+          age: String(data.age),
+          address: data.address,
+          issuedOn: data.issued_on,
+          photo: cropped,
+        },
+      });
+      setName("");
+      setAge("");
+      setAddress("");
+      setPhoto(null);
+      showToast(`ID card ${formatCardNo(data.card_no)} saved.`, "success");
+      showPreview();
+      loadCards();
+    } catch (err) {
+      if (uploaded) await deleteMedia(uploaded).catch(() => {});
+      showToast(errorText(err), "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const withCard = async (card: IdCard, action: (content: IdCardContent) => Promise<void> | void) => {
+    setBusyId(card.id);
+    try {
+      await action(saved?.id === card.id ? saved.content : await loadSavedCard(card));
+    } catch (err) {
+      showToast(errorText(err), "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openCard = (card: IdCard) =>
+    withCard(card, (content) => {
+      setSaved({ id: card.id, content });
+      showPreview();
+    });
+
+  const removeCard = async (card: IdCard) => {
+    if (!window.confirm(`Remove the ID card of "${card.name}" (${formatCardNo(card.card_no)}) from this list?`)) return;
+    const { data, error } = await supabase
+      .schema(GALLERY_SCHEMA)
+      .from(ID_CARDS_TABLE)
+      .update({ is_archived: true })
+      .eq("id", card.id)
+      .select("id");
+    if (error || !data?.length) {
+      showToast(error?.message || "Could not remove this card. Please sign in again.", "error");
+      return;
+    }
+    if (saved?.id === card.id) setSaved(null);
+    showToast("ID card removed.", "success");
+    loadCards();
+  };
+
+  const shown = saved?.content ?? draft;
+  const inputClass =
+    "w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-[#12372a] text-sm outline-none bg-white";
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-5 gap-8 items-start">
+      <div className="lg:col-span-2 bg-white border border-gray-200 rounded-2xl p-6 md:p-8 shadow-sm flex flex-col gap-6">
+        <div>
+          <h2 className="font-display text-xl font-bold text-gray-900">New ID Card</h2>
+          <p className="text-sm text-gray-500 mt-1">Fill in the four details. The card builds itself as you type.</p>
+        </div>
+
+        <form onSubmit={handleSave} onChange={() => setSaved(null)} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-semibold text-gray-700">Photo</span>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-label="Photo"
+              onChange={(e) => {
+                choosePhoto(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            {photo ? (
+              <div className="flex items-center gap-4 rounded-2xl border border-gray-200 bg-gray-50 p-4">
+                <div
+                  tabIndex={0}
+                  role="group"
+                  aria-label="Photo position. Drag, or use the arrow keys."
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={() => (drag.current = null)}
+                  onPointerCancel={() => (drag.current = null)}
+                  onKeyDown={onCropKey}
+                  className="w-28 h-28 shrink-0 rounded-full overflow-hidden cursor-grab active:cursor-grabbing touch-none ring-4 ring-white shadow focus-visible:ring-[#bcff5f] outline-none"
+                >
+                  <CropView photo={draft.photo} />
+                </div>
+                <div className="flex-1 min-w-0 flex flex-col gap-3">
+                  <p className="text-xs text-gray-500">Drag to centre the face.</p>
+                  <label className="flex flex-col gap-1.5 text-xs font-semibold text-gray-700">
+                    Zoom
+                    <input
+                      type="range"
+                      min={1}
+                      max={4}
+                      step={0.05}
+                      value={crop.zoom}
+                      onChange={(e) => {
+                        const zoom = Number(e.target.value);
+                        const { x, y } = cropArea(photo, crop);
+                        setCrop({ zoom, x, y });
+                      }}
+                      className="w-full accent-[#12372a]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => fileInput.current?.click()}
+                    className="self-start whitespace-nowrap text-xs font-semibold text-[#12372a] underline underline-offset-4 hover:opacity-70"
+                  >
+                    Change photo
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  choosePhoto(e.dataTransfer.files?.[0]);
+                }}
+                className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center gap-3 transition-colors ${
+                  dragOver ? "border-[#12372a] bg-[#e8fccd]/40" : "border-gray-200 hover:border-gray-300 bg-gray-50"
+                }`}
+              >
+                <span className="w-12 h-12 rounded-xl bg-[#e8fccd] flex items-center justify-center">
+                  <Upload size={22} className="text-[#12372a]" />
+                </span>
+                <span className="text-sm font-semibold text-gray-700">Drop photo or click to browse</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-[1fr_5rem] gap-3">
+            <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
+              Name
+              <input
+                type="text"
+                required
+                maxLength={MAX_NAME}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Full name"
+                className={`${inputClass} font-normal`}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
+              Age
+              <input
+                type="number"
+                required
+                min={1}
+                max={120}
+                step={1}
+                inputMode="numeric"
+                value={age}
+                onChange={(e) => setAge(e.target.value.slice(0, 3))}
+                placeholder="35"
+                className={`${inputClass} font-normal`}
+              />
+            </label>
+          </div>
+
+          <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
+            Address
+            <textarea
+              required
+              maxLength={MAX_ADDRESS}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="House, village, district, PIN code"
+              className={`${inputClass} font-normal resize-none h-24`}
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="bg-[#12372a] text-white py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+            {saving ? "Saving..." : "Save ID Card"}
+          </button>
+        </form>
+      </div>
+
+      <div className="lg:col-span-3 flex flex-col gap-8 min-w-0">
+        <div ref={previewBox} className="scroll-mt-24 rounded-2xl bg-[#eef4f0] p-5 sm:p-8 flex flex-col gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 min-h-11">
+            <h2 className="font-display text-xl font-bold text-gray-900">
+              {shown.cardNo === null ? "Preview" : `ID Card ${formatCardNo(shown.cardNo)}`}
+            </h2>
+            {saved ? (
+              <DownloadButton content={saved.content} showToast={showToast} />
+            ) : (
+              <p className="text-sm text-[#587064]">Save the card to download its PDF.</p>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-4 sm:gap-8 justify-items-center">
+            <CardFace side="front" card={shown} />
+            <CardFace side="back" card={shown} />
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-4">
+          <h2 className="font-display text-xl font-bold text-gray-900">
+            Saved ID Cards <span className="text-gray-500 font-normal text-base">({cards.length})</span>
+          </h2>
+          {loadingCards && cards.length === 0 ? (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 h-20 animate-pulse" />
+          ) : cards.length === 0 ? (
+            <div className="flex flex-col items-center py-14 bg-white border border-gray-200 rounded-2xl">
+              <IdCardIcon size={40} className="mb-3 text-gray-300" />
+              <p className="font-medium text-gray-500">No ID cards yet. Fill in the form to make the first one.</p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-3 max-h-[640px] overflow-y-auto pr-1">
+              {cards.map((card) => (
+                <li
+                  key={card.id}
+                  className={`bg-white border rounded-2xl p-3 sm:p-4 flex items-center gap-2 sm:gap-3 ${
+                    saved?.id === card.id ? "border-[#12372a]" : "border-gray-200"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openCard(card)}
+                    aria-label={`Show ID card of ${card.name}`}
+                    className="flex-1 min-w-0 flex items-center gap-4 text-left rounded-xl"
+                  >
+                    {thumbs[card.photo_path] ? (
+                      <img src={thumbs[card.photo_path]} alt="" className="w-14 h-14 rounded-full object-cover shrink-0 bg-gray-100" />
+                    ) : (
+                      <span className="w-14 h-14 rounded-full shrink-0 bg-gray-100" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-gray-800 truncate">{card.name}</span>
+                      <span className="block text-xs text-gray-500 mt-1 truncate">
+                        {formatCardNo(card.card_no)}, issued {formatIssueDate(card.issued_on)}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => withCard(card, downloadIdCard)}
+                    aria-label={`Download ID card of ${card.name}`}
+                    className="shrink-0 h-11 px-3 sm:px-4 rounded-xl bg-[#e8fccd] text-[#12372a] text-sm font-semibold flex items-center gap-2 hover:bg-[#bcff5f] transition-colors disabled:opacity-50"
+                  >
+                    {busyId === card.id ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                    <span className="hidden sm:inline">PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeCard(card)}
+                    aria-label={`Remove ID card of ${card.name}`}
+                    className="shrink-0 w-11 h-11 flex items-center justify-center rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CropView({ photo }: { photo: CanvasImageSource | null }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (photo) ref.current?.getContext("2d")!.drawImage(photo, 0, 0, 256, 256);
+  }, [photo]);
+  return <canvas ref={ref} width={256} height={256} className="w-full h-full pointer-events-none" />;
+}
+
+function DownloadButton({ content, showToast }: { content: IdCardContent; showToast: ShowToast }) {
+  const [busy, setBusy] = useState(false);
+  const download = async () => {
+    setBusy(true);
+    try {
+      await downloadIdCard(content);
+    } catch (err) {
+      showToast(errorText(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={download}
+      disabled={busy}
+      className="h-11 px-5 rounded-xl bg-[#12372a] text-white text-sm font-bold flex items-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-50"
+    >
+      {busy ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+      Download PDF
+    </button>
+  );
+}

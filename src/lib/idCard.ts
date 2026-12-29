@@ -9,10 +9,6 @@ const W = 856;
 const H = 540;
 export const CARD_RATIO = `${W} / ${H}`;
 
-/** Holder's photo, in the same units: passport proportions (35 x 45). */
-const PHOTO = { width: 154, height: 198 };
-export const PHOTO_RATIO = PHOTO.width / PHOTO.height;
-
 const PREVIEW_SCALE = 1.5;
 const PRINT_SCALE = 2.5; // 635 dpi
 
@@ -211,38 +207,28 @@ function drawFounder(ctx: Ctx, founder: HTMLImageElement) {
 const RIGHT = 700;
 
 function drawPhoto(ctx: Ctx, photo: CardPhoto | null) {
-  const { width: w, height: h } = PHOTO;
-  const x = RIGHT - w / 2;
-  const y = 130;
-  const frame = (grow: number, radius: number, colour: string) => {
-    ctx.fillStyle = colour;
-    ctx.beginPath();
-    ctx.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, radius);
-    ctx.fill();
-  };
-  frame(13, 27, "#ffffff");
-  frame(8, 22, LEAF);
-  frame(4, 18, "#ffffff");
-
+  const cy = 225;
+  const r = 98;
+  ring(ctx, RIGHT, cy, r);
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 14);
+  ctx.arc(RIGHT, cy, r, 0, Math.PI * 2);
   ctx.clip();
   ctx.fillStyle = "#e4eee8";
-  ctx.fillRect(x, y, w, h);
+  ctx.fillRect(RIGHT - r, cy - r, r * 2, r * 2);
   if (photo) {
-    // Cards made before this design have a square photo: fill the frame and trim the sides.
-    const scale = Math.max(w / photo.width, h / photo.height);
-    const pw = photo.width * scale;
-    const ph = photo.height * scale;
-    ctx.drawImage(photo, RIGHT - pw / 2, y + (h - ph) / 2, pw, ph);
+    // Photos are saved square. A few were saved taller than wide: those lose more at the bottom than the top.
+    const side = Math.min(photo.width, photo.height);
+    const left = (photo.width - side) / 2;
+    const top = (photo.height - side) * 0.3;
+    ctx.drawImage(photo, left, top, side, side, RIGHT - r, cy - r, r * 2, r * 2);
   } else {
     ctx.fillStyle = "#bccfc4";
     ctx.beginPath();
-    ctx.ellipse(RIGHT, y + 78, 36, 42, 0, 0, Math.PI * 2);
+    ctx.ellipse(RIGHT, cy - 21, 36, 41, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(RIGHT, y + h, 67, 63, 0, 0, Math.PI * 2);
+    ctx.ellipse(RIGHT, cy + 100, 75, 68, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();

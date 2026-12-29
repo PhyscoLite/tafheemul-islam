@@ -629,7 +629,7 @@ function OfflineDonationsTab({ showToast }: { showToast: (msg: string, type: "su
   }, []);
 
   const buildReceiptContent = async (r: OfflineDonation) => {
-    const signature = await loadSignature();
+    const { signature, stamp } = await loadSignature();
     const formattedDate = new Date(r.donation_date).toLocaleDateString("en-IN", {
       day: "2-digit", month: "long", year: "numeric",
     });
@@ -712,7 +712,8 @@ function OfflineDonationsTab({ showToast }: { showToast: (msg: string, type: "su
           <div style="margin-top:6px;font-size:10px;font-weight:700;background:#e8fccd;color:#12372a;padding:5px 12px;border-radius:999px;border:1px solid #d0f5a0;display:inline-block;line-height:14px;">Offline Payment</div>
         </td>
         <td style="vertical-align:bottom;text-align:center;width:150px;">
-          <img src="${signature}" alt="Signature" style="width:112px;height:62px;display:block;margin:0 auto -5px;" />
+          <img src="${signature}" alt="Signature" style="width:112px;height:62px;display:block;margin:0 auto;" />
+          <img src="${stamp}" alt="Stamp: Tafheemul-Islam, Signatory Authority" style="width:146px;height:32px;display:block;margin:0 auto 7px;" />
           <div style="border-top:1px solid #9ca3af;margin-bottom:5px;"></div>
           <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#6b7280;line-height:13px;">Authorized Signatory</div>
         </td>

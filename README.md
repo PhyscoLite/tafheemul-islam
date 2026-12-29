@@ -53,9 +53,9 @@ Admin panel -> ID Cards. Name, residence, contact number and photo make a one-si
 preview and the PDF are drawn by the same code. Photos are private on Cloudinary
 (the first ones are in the private `id-card-photos` bucket), and only admins can open them.
 
-The signature on ID cards and Offline Records receipts is the `signature` row of `public.admin_files`
-(a transparent PNG as a data URL). Only admins can read it. Never add it to this repository or to the
-site's files: both are public.
+The signature and rubber stamp on ID cards and Offline Records receipts are the `signature` and `stamp`
+rows of `public.admin_files` (transparent PNGs as data URLs). Only admins can read them. Never add them
+to this repository or to the site's files: both are public.
 
 ## Old records
 

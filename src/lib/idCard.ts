@@ -52,10 +52,16 @@ function loadImage(src: string) {
   });
 }
 
-let pictures: Promise<[HTMLImageElement, HTMLImageElement]> | null = null;
-/** The two pictures every card carries: the founder and the signature. */
+type Pictures = Record<"founder" | "signature" | "stamp", HTMLImageElement>;
+
+let pictures: Promise<Pictures> | null = null;
+/** The pictures every card carries. */
 function loadPictures() {
-  pictures ??= Promise.all([loadImage(founderUrl), loadSignature().then(loadImage)]).catch((e) => {
+  pictures ??= (async () => {
+    const urls = await loadSignature();
+    const [founder, signature, stamp] = await Promise.all([founderUrl, urls.signature, urls.stamp].map(loadImage));
+    return { founder, signature, stamp };
+  })().catch((e) => {
     pictures = null;
     throw e;
   });
@@ -242,22 +248,18 @@ function drawPhoto(ctx: Ctx, photo: CardPhoto | null) {
   ctx.restore();
 }
 
-function drawSignature(ctx: Ctx, signature: HTMLImageElement) {
-  const w = 128;
-  const h = (w * signature.height) / signature.width;
-  ctx.fillStyle = "#8fa598";
-  ctx.fillRect(RIGHT - 124, 412, 248, 2);
-  ctx.drawImage(signature, RIGHT - w / 2, 417 - h, w, h);
+function drawSignature(ctx: Ctx, signature: HTMLImageElement, stamp: HTMLImageElement) {
+  const place = (img: HTMLImageElement, top: number, w: number) =>
+    ctx.drawImage(img, RIGHT - w / 2, top, w, (w * img.height) / img.width);
+  place(signature, 342, 106);
+  place(stamp, 403, 160);
 
   ctx.textAlign = "center";
-  ctx.fillStyle = MUTED;
-  ctx.font = `400 20px ${BODY}`;
-  ctx.fillText("Signature", RIGHT, 436);
   ctx.fillStyle = DEEP;
   ctx.font = `600 21px ${DISPLAY}`;
-  ctx.fillText("Peerzada Mohd Hussain", RIGHT, 462);
+  ctx.fillText("Peerzada Mohd Hussain", RIGHT, 464);
   ctx.font = `600 21px ${BODY}`;
-  ctx.fillText("9906822744", RIGHT, 487);
+  ctx.fillText("9906822744", RIGHT, 488);
 }
 
 function drawDetails(ctx: Ctx, card: IdCardContent) {
@@ -316,7 +318,7 @@ function drawFooter(ctx: Ctx) {
 
 /** Draws the card. The on-screen preview and the PDF both come from here, so they always match. */
 export async function renderIdCard(card: IdCardContent, scale = PREVIEW_SCALE) {
-  const [[founder, signature]] = await Promise.all([loadPictures(), loadFonts(card.name + card.address)]);
+  const [{ founder, signature, stamp }] = await Promise.all([loadPictures(), loadFonts(card.name + card.address)]);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(W * scale);
   canvas.height = Math.round(H * scale);
@@ -330,7 +332,7 @@ export async function renderIdCard(card: IdCardContent, scale = PREVIEW_SCALE) {
   drawFounder(ctx, founder);
   drawPhoto(ctx, card.photo);
   drawDetails(ctx, card);
-  drawSignature(ctx, signature);
+  drawSignature(ctx, signature, stamp);
   drawFooter(ctx);
   return canvas;
 }

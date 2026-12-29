@@ -5,18 +5,19 @@ import { supabase, type IdCard, GALLERY_SCHEMA, ID_CARDS_TABLE } from "../lib/su
 import { deleteMedia, privatePhotoLinks, uploadMedia } from "../lib/media";
 import {
   CARD_RATIO,
+  PHOTO_RATIO,
   downloadIdCard,
   formatCardNo,
   formatIssueDate,
   renderIdCard,
-  type CardSide,
   type IdCardContent,
 } from "../lib/idCard";
 
 // Same limits as the checks in supabase/migrations.
 const MAX_NAME = 60;
 const MAX_ADDRESS = 160;
-const PHOTO_PX = 720;
+const PHONE_PATTERN = "[+]?[0-9 \\-]{10,17}";
+const PHOTO_PX = { width: Math.round(720 * PHOTO_RATIO), height: 720 };
 
 type ShowToast = (msg: string, type: "success" | "error") => void;
 type Crop = { zoom: number; x: number; y: number };
@@ -24,25 +25,27 @@ type Crop = { zoom: number; x: number; y: number };
 // Slightly above centre, where the face usually is.
 const START_CROP: Crop = { zoom: 1, x: 0.5, y: 0.4 };
 
-/** Square of the source photo that `crop` selects, and the crop centre after keeping it inside the photo. */
+/** Part of the source photo that `crop` selects, and the crop centre after keeping it inside the photo. */
 function cropArea(photo: ImageBitmap, crop: Crop) {
-  const side = Math.min(photo.width, photo.height) / crop.zoom;
-  const clamp = (v: number, size: number) => Math.min(Math.max(v * size, side / 2), size - side / 2);
-  const cx = clamp(crop.x, photo.width);
-  const cy = clamp(crop.y, photo.height);
-  return { left: cx - side / 2, top: cy - side / 2, side, x: cx / photo.width, y: cy / photo.height };
+  const height = Math.min(photo.height, photo.width / PHOTO_RATIO) / crop.zoom;
+  const width = height * PHOTO_RATIO;
+  const clamp = (v: number, size: number, part: number) => Math.min(Math.max(v * size, part / 2), size - part / 2);
+  const cx = clamp(crop.x, photo.width, width);
+  const cy = clamp(crop.y, photo.height, height);
+  return { left: cx - width / 2, top: cy - height / 2, width, height, x: cx / photo.width, y: cy / photo.height };
 }
 
 function cropPhoto(photo: ImageBitmap, crop: Crop) {
-  const { left, top, side } = cropArea(photo, crop);
+  const { left, top, width, height } = cropArea(photo, crop);
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = PHOTO_PX;
+  canvas.width = PHOTO_PX.width;
+  canvas.height = PHOTO_PX.height;
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
   // JPEG has no transparency; see-through PNGs would otherwise turn black.
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, PHOTO_PX, PHOTO_PX);
-  ctx.drawImage(photo, left, top, side, side, 0, 0, PHOTO_PX, PHOTO_PX);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(photo, left, top, width, height, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
 
@@ -53,9 +56,8 @@ async function loadSavedCard(card: IdCard): Promise<IdCardContent> {
   return {
     cardNo: card.card_no,
     name: card.name,
-    age: String(card.age),
     address: card.address,
-    issuedOn: card.issued_on,
+    phone: card.phone ?? "",
     photo: await createImageBitmap(await res.blob()),
   };
 }
@@ -64,19 +66,27 @@ async function loadSavedCard(card: IdCard): Promise<IdCardContent> {
 const errorText = (e: unknown) =>
   (e as { message?: string } | null)?.message || "Something went wrong. Please try again.";
 
-function CardFace({ side, card }: { side: CardSide; card: IdCardContent }) {
+function CardFace({ card }: { card: IdCardContent }) {
   const [src, setSrc] = useState<HTMLCanvasElement | null>(null);
+  const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     let stale = false;
-    renderIdCard(side, card)
-      .then((c) => !stale && setSrc(c))
-      .catch((e) => console.error("ID card preview failed:", e));
+    renderIdCard(card)
+      .then((c) => {
+        if (stale) return;
+        setSrc(c);
+        setFailed(false);
+      })
+      .catch((e) => {
+        console.error("ID card preview failed:", e);
+        if (!stale) setFailed(true);
+      });
     return () => {
       stale = true;
     };
-  }, [side, card]);
+  }, [card]);
 
   useEffect(() => {
     if (!src || !ref.current) return;
@@ -85,13 +95,16 @@ function CardFace({ side, card }: { side: CardSide; card: IdCardContent }) {
     ref.current.getContext("2d")!.drawImage(src, 0, 0);
   }, [src]);
 
+  if (failed) {
+    return <p className="text-sm text-red-700">The card could not be drawn. Please check your connection and reload the page.</p>;
+  }
   return (
     <canvas
       ref={ref}
       role="img"
-      aria-label={`${side === "front" ? "Front" : "Back"} of ID card${card.name ? ` for ${card.name}` : ""}`}
+      aria-label={`ID card${card.name ? ` of ${card.name}` : ""}`}
       style={{ aspectRatio: CARD_RATIO }}
-      className="w-full max-w-[270px] rounded-xl bg-white shadow-lg shadow-[#0a301d]/15"
+      className="w-full max-w-[560px] rounded-xl sm:rounded-2xl bg-white shadow-lg shadow-[#0a301d]/15"
     />
   );
 }
@@ -102,8 +115,8 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
   const [loadingCards, setLoadingCards] = useState(true);
 
   const [name, setName] = useState("");
-  const [age, setAge] = useState("");
   const [address, setAddress] = useState("");
+  const [phone, setPhone] = useState("");
   const [photo, setPhoto] = useState<ImageBitmap | null>(null);
   const [crop, setCrop] = useState<Crop>(START_CROP);
   const [dragOver, setDragOver] = useState(false);
@@ -111,7 +124,7 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
 
   // The saved card on show, or null while a new one is being filled in.
   const [saved, setSaved] = useState<{ id: string; content: IdCardContent } | null>(null);
-  const [draft, setDraft] = useState<IdCardContent>({ cardNo: null, name: "", age: "", address: "", issuedOn: null, photo: null });
+  const [draft, setDraft] = useState<IdCardContent>({ cardNo: null, name: "", address: "", phone: "", photo: null });
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const fileInput = useRef<HTMLInputElement>(null);
@@ -143,8 +156,8 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
   }, [loadCards]);
 
   useEffect(() => {
-    setDraft({ cardNo: null, name, age, address, issuedOn: null, photo: photo && cropPhoto(photo, crop) });
-  }, [name, age, address, photo, crop]);
+    setDraft({ cardNo: null, name, address, phone, photo: photo && cropPhoto(photo, crop) });
+  }, [name, address, phone, photo, crop]);
 
   const choosePhoto = async (file: File | undefined) => {
     if (!file) return;
@@ -160,8 +173,8 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
 
   const moveCrop = (from: Crop, dx: number, dy: number) => {
     if (!photo) return;
-    const { side } = cropArea(photo, from);
-    const next = { ...from, x: from.x + (dx * side) / photo.width, y: from.y + (dy * side) / photo.height };
+    const { width, height } = cropArea(photo, from);
+    const next = { ...from, x: from.x + (dx * width) / photo.width, y: from.y + (dy * height) / photo.height };
     const { x, y } = cropArea(photo, next);
     setCrop({ ...next, x, y });
   };
@@ -174,8 +187,8 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
-    const size = e.currentTarget.clientWidth;
-    moveCrop(drag.current.from, (drag.current.px - e.clientX) / size, (drag.current.py - e.clientY) / size);
+    const { clientWidth, clientHeight } = e.currentTarget;
+    moveCrop(drag.current.from, (drag.current.px - e.clientX) / clientWidth, (drag.current.py - e.clientY) / clientHeight);
   };
   const onCropKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -194,10 +207,8 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    const years = Number(age);
     if (!photo) return showToast("Please add a photo.", "error");
-    if (!name.trim() || !address.trim()) return showToast("Please fill in the name and address.", "error");
-    if (!Number.isInteger(years) || years < 1 || years > 120) return showToast("Please enter an age between 1 and 120.", "error");
+    if (!name.trim() || !address.trim()) return showToast("Please fill in the name and residence.", "error");
 
     setSaving(true);
     let uploaded: string | null = null;
@@ -211,7 +222,7 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
       const { data, error } = await supabase
         .schema(GALLERY_SCHEMA)
         .from(ID_CARDS_TABLE)
-        .insert({ name: name.trim(), age: years, address: address.trim(), photo_path: uploaded })
+        .insert({ name: name.trim(), address: address.trim(), phone: phone.trim(), photo_path: uploaded })
         .select()
         .single<IdCard>();
       if (error) throw error;
@@ -222,15 +233,14 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
         content: {
           cardNo: data.card_no,
           name: data.name,
-          age: String(data.age),
           address: data.address,
-          issuedOn: data.issued_on,
+          phone: data.phone ?? "",
           photo: cropped,
         },
       });
       setName("");
-      setAge("");
       setAddress("");
+      setPhone("");
       setPhoto(null);
       showToast(`ID card ${formatCardNo(data.card_no)} saved.`, "success");
       showPreview();
@@ -259,6 +269,28 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
       setSaved({ id: card.id, content });
       showPreview();
     });
+
+  // Cards made before the contact number was on the design.
+  const addPhone = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!saved) return;
+    const value = String(new FormData(e.currentTarget).get("phone")).trim();
+    setBusyId(saved.id);
+    const { data, error } = await supabase
+      .schema(GALLERY_SCHEMA)
+      .from(ID_CARDS_TABLE)
+      .update({ phone: value })
+      .eq("id", saved.id)
+      .select("id");
+    setBusyId(null);
+    if (error || !data?.length) {
+      showToast(error?.message || "Could not add the number. Please sign in again.", "error");
+      return;
+    }
+    setSaved({ id: saved.id, content: { ...saved.content, phone: value } });
+    showToast("Contact number added.", "success");
+    loadCards();
+  };
 
   const removeCard = async (card: IdCard) => {
     if (!window.confirm(`Remove the ID card of "${card.name}" (${formatCardNo(card.card_no)}) from this list?`)) return;
@@ -314,7 +346,8 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
                   onPointerUp={() => (drag.current = null)}
                   onPointerCancel={() => (drag.current = null)}
                   onKeyDown={onCropKey}
-                  className="w-28 h-28 shrink-0 rounded-full overflow-hidden cursor-grab active:cursor-grabbing touch-none ring-4 ring-white shadow focus-visible:ring-[#bcff5f] outline-none"
+                  style={{ aspectRatio: PHOTO_RATIO }}
+                  className="w-28 shrink-0 rounded-xl overflow-hidden cursor-grab active:cursor-grabbing touch-none ring-4 ring-white shadow focus-visible:ring-[#bcff5f] outline-none"
                 >
                   <CropView photo={draft.photo} />
                 </div>
@@ -371,38 +404,21 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
             )}
           </div>
 
-          <div className="grid grid-cols-[1fr_5rem] gap-3">
-            <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
-              Name
-              <input
-                type="text"
-                required
-                maxLength={MAX_NAME}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Full name"
-                className={`${inputClass} font-normal`}
-              />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
-              Age
-              <input
-                type="number"
-                required
-                min={1}
-                max={120}
-                step={1}
-                inputMode="numeric"
-                value={age}
-                onChange={(e) => setAge(e.target.value.slice(0, 3))}
-                placeholder="35"
-                className={`${inputClass} font-normal`}
-              />
-            </label>
-          </div>
+          <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
+            Name
+            <input
+              type="text"
+              required
+              maxLength={MAX_NAME}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Full name"
+              className={`${inputClass} font-normal`}
+            />
+          </label>
 
           <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
-            Address
+            Residence
             <textarea
               required
               maxLength={MAX_ADDRESS}
@@ -410,6 +426,20 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
               onChange={(e) => setAddress(e.target.value)}
               placeholder="House, village, district, PIN code"
               className={`${inputClass} font-normal resize-none h-24`}
+            />
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
+            Contact number
+            <input
+              type="tel"
+              required
+              pattern={PHONE_PATTERN}
+              title="At least 10 digits"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="e.g. 99068XXXXX"
+              className={`${inputClass} font-normal`}
             />
           </label>
 
@@ -436,10 +466,33 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
               <p className="text-sm text-[#587064]">Save the card to download its PDF.</p>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-4 sm:gap-8 justify-items-center">
-            <CardFace side="front" card={shown} />
-            <CardFace side="back" card={shown} />
+          <div className="flex justify-center">
+            <CardFace card={shown} />
           </div>
+          {saved && !saved.content.phone && (
+            <form onSubmit={addPhone} className="flex flex-wrap items-end gap-3">
+              <label className="flex-1 min-w-52 flex flex-col gap-1.5 text-sm font-semibold text-gray-700">
+                This card has no contact number yet
+                <input
+                  key={saved.id}
+                  type="tel"
+                  name="phone"
+                  required
+                  pattern={PHONE_PATTERN}
+                  title="At least 10 digits"
+                  placeholder="e.g. 99068XXXXX"
+                  className={`${inputClass} font-normal`}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busyId !== null}
+                className="bg-[#12372a] text-white px-5 py-3 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity disabled:opacity-50"
+              >
+                Add number
+              </button>
+            </form>
+          )}
         </div>
 
         <div className="flex flex-col gap-4">
@@ -469,9 +522,9 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
                     className="flex-1 min-w-0 flex items-center gap-4 text-left rounded-xl"
                   >
                     {thumbs[card.photo_path] ? (
-                      <img src={thumbs[card.photo_path]} alt="" className="w-14 h-14 rounded-full object-cover shrink-0 bg-gray-100" />
+                      <img src={thumbs[card.photo_path]} alt="" className="w-12 h-14 rounded-lg object-cover shrink-0 bg-gray-100" />
                     ) : (
-                      <span className="w-14 h-14 rounded-full shrink-0 bg-gray-100" />
+                      <span className="w-12 h-14 rounded-lg shrink-0 bg-gray-100" />
                     )}
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-gray-800 truncate">{card.name}</span>
@@ -511,9 +564,10 @@ export function IdCardsTab({ showToast }: { showToast: ShowToast }) {
 function CropView({ photo }: { photo: CanvasImageSource | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    if (photo) ref.current?.getContext("2d")!.drawImage(photo, 0, 0, 256, 256);
+    const canvas = ref.current;
+    if (photo && canvas) canvas.getContext("2d")!.drawImage(photo, 0, 0, canvas.width, canvas.height);
   }, [photo]);
-  return <canvas ref={ref} width={256} height={256} className="w-full h-full pointer-events-none" />;
+  return <canvas ref={ref} width={256} height={Math.round(256 / PHOTO_RATIO)} className="w-full h-full pointer-events-none" />;
 }
 
 function DownloadButton({ content, showToast }: { content: IdCardContent; showToast: ShowToast }) {

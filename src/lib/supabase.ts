@@ -87,8 +87,11 @@ export type IdCard = {
     id: string;
     card_no: number;
     name: string;
-    age: number;
+    /** Only on cards made before contact numbers replaced it. */
+    age: number | null;
     address: string;
+    /** Null on those older cards until someone adds it. */
+    phone: string | null;
     /** Private photo id, opened through a signed link. */
     photo_path: string;
     issued_on: string;

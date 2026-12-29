@@ -1,12 +1,17 @@
-import emblemUrl from "../assets/trust-emblem.webp";
+import founderUrl from "../assets/founder.webp";
+import { loadSignature } from "./signature";
 
-// Standard ID card (CR80) held upright, the size PVC card printers and lanyard sleeves expect.
-const CARD_MM = { width: 54, height: 85.6 };
+// Standard ID card (CR80) on its side, the size PVC card printers and lanyard sleeves expect.
+const CARD_MM = { width: 85.6, height: 54 };
 
 // Everything below is drawn in tenths of a millimetre.
-const W = 540;
-const H = 856;
+const W = 856;
+const H = 540;
 export const CARD_RATIO = `${W} / ${H}`;
+
+/** Holder's photo, in the same units: passport proportions (35 x 45). */
+const PHOTO = { width: 154, height: 198 };
+export const PHOTO_RATIO = PHOTO.width / PHOTO.height;
 
 const PREVIEW_SCALE = 1.5;
 const PRINT_SCALE = 2.5; // 635 dpi
@@ -22,39 +27,39 @@ const PLACEHOLDER = "#a9b8b0";
 const DISPLAY = `"Sora", "Noto Nastaliq Urdu", "Nirmala UI", sans-serif`;
 const BODY = `"Inter", "Noto Nastaliq Urdu", "Nirmala UI", sans-serif`;
 
+export type CardPhoto = HTMLCanvasElement | ImageBitmap;
+
 export type IdCardContent = {
+  /** Null while the card is still a draft. */
   cardNo: number | null;
   name: string;
-  age: string;
   address: string;
-  /** YYYY-MM-DD, or null while the card is still a draft. */
-  issuedOn: string | null;
-  photo: CanvasImageSource | null;
+  phone: string;
+  photo: CardPhoto | null;
 };
-
-export type CardSide = "front" | "back";
 
 export const formatCardNo = (n: number | null) => (n === null ? "TIT-····" : `TIT-${String(n).padStart(4, "0")}`);
 
-export const formatIssueDate = (iso: string | null) =>
-  (iso ? new Date(`${iso}T00:00:00`) : new Date()).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+export const formatIssueDate = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 
-let emblem: Promise<HTMLImageElement> | null = null;
-function loadEmblem() {
-  emblem ??= new Promise((resolve, reject) => {
+function loadImage(src: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => {
-      emblem = null;
-      reject(new Error("Could not load the trust logo."));
-    };
-    img.src = emblemUrl;
+    img.onerror = () => reject(new Error("Could not load a picture for the card. Please try again."));
+    img.src = src;
   });
-  return emblem;
+}
+
+let pictures: Promise<[HTMLImageElement, HTMLImageElement]> | null = null;
+/** The two pictures every card carries: the founder and the signature. */
+function loadPictures() {
+  pictures ??= Promise.all([loadImage(founderUrl), loadSignature().then(loadImage)]).catch((e) => {
+    pictures = null;
+    throw e;
+  });
+  return pictures;
 }
 
 // Canvas text silently falls back to a system font unless the web font is already loaded.
@@ -110,213 +115,233 @@ function leaf(ctx: Ctx, x: number, y: number, length: number, width: number, ang
   ctx.restore();
 }
 
-function drawFront(ctx: Ctx, card: IdCardContent, logo: HTMLImageElement) {
-  const cx = W / 2;
-
-  // Green field with a curved lower edge that the photo sits across.
-  const field = new Path2D();
-  field.moveTo(0, 0);
-  field.lineTo(W, 0);
-  field.lineTo(W, 330);
-  field.quadraticCurveTo(cx, 470, 0, 330);
-  field.closePath();
-  ctx.fillStyle = FIELD;
-  ctx.fill(field);
-
-  // The two leaves of the trust's emblem, opening out from behind the photo.
-  ctx.save();
-  ctx.clip(field);
-  ctx.fillStyle = "rgba(23, 162, 124, 0.30)";
-  leaf(ctx, cx, 460, 400, 88, -Math.PI * 0.83);
-  leaf(ctx, cx, 460, 400, 88, -Math.PI * 0.17);
-  ctx.restore();
-
-  ctx.drawImage(logo, 38, 36, 84, 84);
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `700 37px ${DISPLAY}`;
-  ctx.fillText("Tafheem-ul-Islam", 140, 76);
-  ctx.fillStyle = LIME;
-  ctx.font = `600 27px ${DISPLAY}`;
-  ctx.fillText("Trust", 140, 111);
-
-  // Photo, ringed like the emblem: sun arc above, leaf green below.
-  const py = 330;
-  const r = 143;
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, py, r + 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, py, r, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.fillStyle = "#e4eee8";
-  ctx.fillRect(cx - r, py - r, r * 2, r * 2);
-  if (card.photo) {
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(card.photo, cx - r, py - r, r * 2, r * 2);
-  } else {
-    ctx.fillStyle = "#c3d5cb";
-    ctx.beginPath();
-    ctx.arc(cx, py - 28, 48, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(cx, py + 130, 98, 92, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.lineWidth = 11;
+/** Ring in the emblem's colours: sun arc above, leaf green below. */
+function ring(ctx: Ctx, cx: number, cy: number, r: number) {
   const deg = Math.PI / 180;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 7;
   ctx.strokeStyle = SUN;
   ctx.beginPath();
-  ctx.arc(cx, py, r + 13, 207 * deg, 333 * deg);
+  ctx.arc(cx, cy, r + 8, 205 * deg, 335 * deg);
   ctx.stroke();
   ctx.strokeStyle = LEAF;
   ctx.beginPath();
-  ctx.arc(cx, py, r + 13, 339 * deg, 201 * deg);
+  ctx.arc(cx, cy, r + 8, 340 * deg, 200 * deg);
   ctx.stroke();
-
-  // Name: one line if it fits at a good size, otherwise two.
-  ctx.textAlign = "center";
-  ctx.fillStyle = card.name.trim() ? DEEP : PLACEHOLDER;
-  const text = card.name.trim() || "Full name";
-  const font = (px: number) => `700 ${px}px ${DISPLAY}`;
-  let name = fit(ctx, text, font, 44, 34, W - 72, 1);
-  ctx.font = font(34);
-  if (wrap(ctx, text, W - 72).length > 1) name = fit(ctx, text, font, 36, 24, W - 72, 2);
-  ctx.font = font(name.size);
-  const twoLines = name.lines.length > 1;
-  const nameY = twoLines ? 553 : 572;
-  name.lines.forEach((l, i) => ctx.fillText(l, cx, nameY + i * name.size * 1.16));
-
-  ctx.font = `600 25px ${BODY}`;
-  const role = "Partner";
-  const pillW = ctx.measureText(role).width + 52;
-  const pillY = twoLines ? 612 : 600;
-  ctx.fillStyle = LIME;
-  ctx.beginPath();
-  ctx.roundRect(cx - pillW / 2, pillY, pillW, 44, 22);
-  ctx.fill();
-  ctx.fillStyle = DEEP;
-  ctx.fillText(role, cx, pillY + 31);
-
-  const column = (x: number, label: string, value: string, empty: boolean) => {
-    ctx.fillStyle = MUTED;
-    ctx.font = `400 22px ${BODY}`;
-    ctx.fillText(label, x, 712);
-    ctx.fillStyle = empty ? PLACEHOLDER : DEEP;
-    ctx.font = `600 32px ${DISPLAY}`;
-    ctx.fillText(value, x, 752);
-  };
-  column(162, "ID number", formatCardNo(card.cardNo), card.cardNo === null);
-  column(378, "Age", `${card.age || "00"} years`, !card.age);
-  ctx.fillStyle = "#d3dfd8";
-  ctx.fillRect(cx - 1, 692, 2, 64);
-
-  ctx.fillStyle = FIELD;
-  ctx.fillRect(0, 794, W, H - 794);
-  ctx.fillStyle = SUN;
-  ctx.fillRect(0, 788, W, 6);
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `600 24px ${BODY}`;
-  ctx.fillText("tafheemul-islam.com", cx, 834);
 }
 
-function drawBack(ctx: Ctx, card: IdCardContent, logo: HTMLImageElement) {
-  const x = 46;
-  const width = W - x * 2;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-
-  ctx.fillStyle = SUN;
-  ctx.fillRect(0, 0, W, 10);
-
-  const label = (t: string, y: number) => {
-    ctx.fillStyle = MUTED;
-    ctx.font = `400 22px ${BODY}`;
-    ctx.fillText(t, x, y);
-  };
-
-  label("Address", 76);
-  const address = card.address.trim();
-  ctx.fillStyle = address ? DEEP : PLACEHOLDER;
-  const font = (px: number) => `600 ${px}px ${BODY}`;
-  const fitted = fit(ctx, address || "House, village, district, PIN code", font, 31, 21, width, 5);
-  ctx.font = font(fitted.size);
-  fitted.lines.forEach((l, i) => ctx.fillText(l, x, 120 + i * fitted.size * 1.34));
-
-  label("Issued on", 348);
-  ctx.fillStyle = DEEP;
-  ctx.font = `600 29px ${BODY}`;
-  ctx.fillText(formatIssueDate(card.issuedOn), x, 386);
-
-  // Left blank on purpose: signed or stamped by hand after printing.
-  ctx.fillStyle = "#9db0a5";
-  ctx.fillRect(284, 458, W - x - 284, 2);
-  ctx.fillStyle = MUTED;
-  ctx.textAlign = "center";
-  ctx.font = `400 21px ${BODY}`;
-  ctx.fillText("Authorised signatory", (284 + W - x) / 2, 488);
-
+function drawHeader(ctx: Ctx) {
   const field = new Path2D();
-  field.moveTo(0, 580);
-  field.quadraticCurveTo(W / 2, 480, W, 580);
-  field.lineTo(W, H);
-  field.lineTo(0, H);
+  field.moveTo(0, 0);
+  field.lineTo(W, 0);
+  field.lineTo(W, 114);
+  field.quadraticCurveTo(400, 114, 0, 232);
   field.closePath();
   ctx.fillStyle = FIELD;
   ctx.fill(field);
+
+  // The two leaves of the trust's emblem, opening out from behind the founder.
   ctx.save();
   ctx.clip(field);
-  ctx.fillStyle = "rgba(23, 162, 124, 0.13)";
-  leaf(ctx, W / 2, 900, 400, 88, -Math.PI * 0.83);
-  leaf(ctx, W / 2, 900, 400, 88, -Math.PI * 0.17);
+  ctx.fillStyle = "rgba(23, 162, 124, 0.17)";
+  leaf(ctx, 152, 150, 430, 84, -Math.PI * 0.12);
+  leaf(ctx, 152, 150, 430, 84, -Math.PI * 0.88);
   ctx.restore();
 
-  ctx.drawImage(logo, W / 2 - 42, 492 + 14, 84, 84);
-  ctx.fillStyle = LIME;
-  ctx.font = `600 23px ${BODY}`;
-  ctx.fillText("If found, please return to", W / 2, 640);
+  const x = 302;
+  ctx.textAlign = "left";
   ctx.fillStyle = "#ffffff";
-  ctx.font = `700 32px ${DISPLAY}`;
-  ctx.fillText("Tafheem-ul-Islam Trust", W / 2, 684);
-  ctx.font = `400 22px ${BODY}`;
-  ctx.fillText("Anantnag district, Jammu and Kashmir", W / 2, 722);
-  ctx.font = `600 25px ${BODY}`;
-  ctx.fillText("+91 99068 22744", W / 2, 774);
-  ctx.font = `400 22px ${BODY}`;
-  ctx.fillText("tafeemulislam524@gmail.com", W / 2, 808);
+  const title = "TAFHEMULISLAM TRUST";
+  const { size } = fit(ctx, title, (px) => `700 ${px}px ${DISPLAY}`, 46, 30, W - x - 30, 1);
+  ctx.font = `700 ${size}px ${DISPLAY}`;
+  ctx.fillText(title, x, 62);
+
+  const pair = (at: number, label: string, value: string) => {
+    ctx.fillStyle = "#cfe0d6";
+    ctx.font = `400 21px ${BODY}`;
+    ctx.fillText(label, at, 97);
+    const valueX = at + ctx.measureText(label).width + 8;
+    ctx.fillStyle = LIME;
+    ctx.font = `600 22px ${BODY}`;
+    ctx.fillText(value, valueX, 97);
+    return valueX + ctx.measureText(value).width;
+  };
+  const end = pair(x, "Reg. ID", "JK/2024/0418883");
+  pair(end + 28, "PAN", "AAETT9218R");
 }
 
-/** Draws one side of the card. The on-screen preview and the PDF both come from here, so they always match. */
-export async function renderIdCard(side: CardSide, card: IdCardContent, scale = PREVIEW_SCALE) {
-  const [logo] = await Promise.all([loadEmblem(), loadFonts(card.name + card.address)]);
+function drawFounder(ctx: Ctx, founder: HTMLImageElement) {
+  const cx = 152;
+  const cy = 148;
+  const r = 112;
+  ring(ctx, cx, cy, r);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(founder, cx - r, cy - r, r * 2, r * 2);
+  ctx.restore();
+
+  ctx.textAlign = "center";
+  ctx.font = `600 21px ${DISPLAY}`;
+  const caption = "Mia Basheer Sb. Larvi";
+  const w = ctx.measureText(caption).width + 36;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2 - 5, 245, w + 10, 50, 25);
+  ctx.fill();
+  ctx.fillStyle = FIELD;
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, 250, w, 40, 20);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(caption, cx, 277);
+}
+
+// The holder's photo and the signature share this centre line.
+const RIGHT = 700;
+
+function drawPhoto(ctx: Ctx, photo: CardPhoto | null) {
+  const { width: w, height: h } = PHOTO;
+  const x = RIGHT - w / 2;
+  const y = 130;
+  const frame = (grow: number, radius: number, colour: string) => {
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, radius);
+    ctx.fill();
+  };
+  frame(13, 27, "#ffffff");
+  frame(8, 22, LEAF);
+  frame(4, 18, "#ffffff");
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.clip();
+  ctx.fillStyle = "#e4eee8";
+  ctx.fillRect(x, y, w, h);
+  if (photo) {
+    // Cards made before this design have a square photo: fill the frame and trim the sides.
+    const scale = Math.max(w / photo.width, h / photo.height);
+    const pw = photo.width * scale;
+    const ph = photo.height * scale;
+    ctx.drawImage(photo, RIGHT - pw / 2, y + (h - ph) / 2, pw, ph);
+  } else {
+    ctx.fillStyle = "#bccfc4";
+    ctx.beginPath();
+    ctx.ellipse(RIGHT, y + 78, 36, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(RIGHT, y + h, 67, 63, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawSignature(ctx: Ctx, signature: HTMLImageElement) {
+  const w = 128;
+  const h = (w * signature.height) / signature.width;
+  ctx.fillStyle = "#8fa598";
+  ctx.fillRect(RIGHT - 124, 412, 248, 2);
+  ctx.drawImage(signature, RIGHT - w / 2, 417 - h, w, h);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = MUTED;
+  ctx.font = `400 20px ${BODY}`;
+  ctx.fillText("Signature", RIGHT, 436);
+  ctx.fillStyle = DEEP;
+  ctx.font = `600 21px ${DISPLAY}`;
+  ctx.fillText("Peerzada Mohd Hussain", RIGHT, 462);
+  ctx.font = `600 21px ${BODY}`;
+  ctx.fillText("9906822744", RIGHT, 487);
+}
+
+function drawDetails(ctx: Ctx, card: IdCardContent) {
+  const labelX = 36;
+  const valueX = 190;
+  const width = 370;
+  const top = 316;
+  const height = 166;
+  const gap = 14;
+  const font = (px: number) => `600 ${px}px ${BODY}`;
+
+  const rows = [
+    { label: "Name", value: card.name.trim(), sample: "Full name" },
+    { label: "Residence", value: card.address.trim(), sample: "House, village, district, PIN code" },
+    { label: "Contact No.", value: card.phone.trim(), sample: "00000 00000" },
+  ].filter((r) => r.value || card.cardNo === null); // Samples are for drafts only, never for print.
+
+  // One size for all three, stepping down until even a long address fits.
+  let size = 26;
+  let texts: string[][];
+  let used: number;
+  for (; ; size -= 1) {
+    ctx.font = font(size);
+    texts = rows.map((r) => wrap(ctx, r.value || r.sample, width));
+    used = texts.flat().length * size * 1.24 + gap * (rows.length - 1);
+    if (used <= height || size === 16) break;
+  }
+
+  ctx.textAlign = "left";
+  let y = top + (height - used) / 2 + size * 0.95;
+  rows.forEach((row, i) => {
+    ctx.fillStyle = MUTED;
+    ctx.font = `400 ${Math.min(size, 23)}px ${BODY}`;
+    ctx.fillText(row.label, labelX, y);
+    ctx.fillText(":", valueX - 16, y);
+    ctx.fillStyle = row.value ? DEEP : PLACEHOLDER;
+    ctx.font = font(size);
+    for (const line of texts[i]) {
+      ctx.fillText(line, valueX, y);
+      y += size * 1.24;
+    }
+    y += gap;
+  });
+}
+
+function drawFooter(ctx: Ctx) {
+  ctx.fillStyle = FIELD;
+  ctx.fillRect(0, 504, W, H - 504);
+  ctx.fillStyle = SUN;
+  ctx.fillRect(0, 500, W, 4);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `600 21px ${BODY}`;
+  ctx.fillText("tafeemulislam524@gmail.com", W / 2, 529);
+}
+
+/** Draws the card. The on-screen preview and the PDF both come from here, so they always match. */
+export async function renderIdCard(card: IdCardContent, scale = PREVIEW_SCALE) {
+  const [[founder, signature]] = await Promise.all([loadPictures(), loadFonts(card.name + card.address)]);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(W * scale);
   canvas.height = Math.round(H * scale);
   const ctx = canvas.getContext("2d")!;
   ctx.scale(scale, scale);
+  ctx.imageSmoothingQuality = "high";
+  ctx.textBaseline = "alphabetic";
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, W, H);
-  (side === "front" ? drawFront : drawBack)(ctx, card, logo);
+  drawHeader(ctx);
+  drawFounder(ctx, founder);
+  drawPhoto(ctx, card.photo);
+  drawDetails(ctx, card);
+  drawSignature(ctx, signature);
+  drawFooter(ctx);
   return canvas;
 }
 
-/** Two card-sized pages: front, then back. */
+/** One card-sized page. */
 export async function createIdCardPdf(card: IdCardContent) {
-  const [{ jsPDF }, front, back] = await Promise.all([
-    import("jspdf"),
-    renderIdCard("front", card, PRINT_SCALE),
-    renderIdCard("back", card, PRINT_SCALE),
-  ]);
+  const [{ jsPDF }, face] = await Promise.all([import("jspdf"), renderIdCard(card, PRINT_SCALE)]);
   const size: [number, number] = [CARD_MM.width, CARD_MM.height];
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: size });
+  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: size });
   pdf.setProperties({ title: `ID card ${formatCardNo(card.cardNo)}`, author: "Tafheem-ul-Islam Trust" });
-  pdf.addImage(front.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, ...size);
-  pdf.addPage(size, "portrait");
-  pdf.addImage(back.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, ...size);
+  pdf.addImage(face.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, ...size);
   return pdf;
 }
 

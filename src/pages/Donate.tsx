@@ -4,6 +4,7 @@ import {
   BriefcaseMedical, ReceiptText, ArrowRight, QrCode, Building2, Loader2, CheckCircle2
 } from "lucide-react";
 import { Helmet } from "react-helmet-async";
+import { BANK_ACCOUNTS } from "../lib/donation";
 import { submitForm } from "../lib/forms";
 import { HoneypotField } from "../components/HoneypotField";
 
@@ -134,10 +135,7 @@ export function Donate() {
             <div className="w-full">
               {activeTab === "bank" && (
                 <div className="flex flex-col gap-4 sm:gap-6 w-full">
-                  {[
-                    { bank: "State Bank of India (SBI)", account: "43899477876", ifsc: "SBIN0002501" },
-                    { bank: "J&K Bank Account", account: "0044010100001215", ifsc: "JAKA0DOOROO" },
-                  ].map(({ bank, account, ifsc }) => (
+                  {BANK_ACCOUNTS.map(({ bank, account, ifsc }) => (
                     <div key={bank} className="bg-gray-50 border border-gray-200 rounded-2xl p-5 sm:p-6 md:p-8 flex flex-col gap-4 shadow-sm w-full">
                       <span className="text-[#12372a] font-display text-lg md:text-xl font-bold">{bank}</span>
                       <div className="flex flex-col gap-3">

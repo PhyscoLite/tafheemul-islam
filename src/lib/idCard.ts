@@ -1,16 +1,18 @@
 import founderUrl from "../assets/founder.webp";
+import { BANK_ACCOUNTS, DONATION_QR } from "./donation";
 import { loadSignature } from "./signature";
 
-// Standard ID card (CR80) on its side, the size PVC card printers and lanyard sleeves expect.
-const CARD_MM = { width: 85.6, height: 54 };
+// 4 x 3 inch badge on its side, a common lanyard holder size. The bank details and a QR code large
+// enough to scan do not fit on a bank-card-sized (CR80) card.
+const CARD_MM = { width: 101.6, height: 76.2 };
 
-// Everything below is drawn in tenths of a millimetre.
+// Everything below is drawn on this grid, about 0.12 mm to a unit.
 const W = 856;
-const H = 540;
+const H = 642;
 export const CARD_RATIO = `${W} / ${H}`;
 
-const PREVIEW_SCALE = 1.5;
-const PRINT_SCALE = 2.5; // 635 dpi
+const PREVIEW_SCALE = 2;
+const PRINT_SCALE = 3; // 642 dpi
 
 const DEEP = "#0a301d";
 const FIELD = "#12372a";
@@ -291,15 +293,70 @@ function drawDetails(ctx: Ctx, card: IdCardContent) {
   });
 }
 
-function drawFooter(ctx: Ctx) {
-  ctx.fillStyle = FIELD;
-  ctx.fillRect(0, 504, W, H - 504);
-  ctx.fillStyle = SUN;
-  ctx.fillRect(0, 500, W, 4);
-  ctx.textAlign = "center";
+/** `box` is the white square around the code, including the empty margin of 3 squares that scanners need. */
+function drawQr(ctx: Ctx, x: number, y: number, box: number) {
   ctx.fillStyle = "#ffffff";
-  ctx.font = `600 21px ${BODY}`;
-  ctx.fillText("tafeemulislam524@gmail.com", W / 2, 529);
+  ctx.beginPath();
+  ctx.roundRect(x, y, box, box, 10);
+  ctx.fill();
+
+  // Whole pixels only, so that every square has a hard edge.
+  const scale = ctx.getTransform().a;
+  const count = DONATION_QR.length;
+  const px = Math.floor((box * scale) / (count + 6));
+  const inset = (box * scale - px * count) / 2;
+  const left = Math.round(x * scale + inset);
+  const top = Math.round(y * scale + inset);
+  ctx.save();
+  ctx.resetTransform();
+  ctx.fillStyle = "#000000";
+  DONATION_QR.forEach((row, r) =>
+    row.forEach((dark, c) => {
+      if (dark) ctx.fillRect(left + c * px, top + r * px, px, px);
+    }),
+  );
+  ctx.restore();
+}
+
+function drawFooter(ctx: Ctx) {
+  const top = 504;
+  const left = 36;
+  const right = 666;
+  ctx.fillStyle = FIELD;
+  ctx.fillRect(0, top, W, H - top);
+  ctx.fillStyle = SUN;
+  ctx.fillRect(0, top - 4, W, 4);
+
+  ctx.textAlign = "left";
+  BANK_ACCOUNTS.forEach(({ short, account, ifsc }, i) => {
+    const x = i === 0 ? left : 356;
+    ctx.fillStyle = LIME;
+    ctx.font = `600 19px ${DISPLAY}`;
+    ctx.fillText(short, x, 533);
+    const line = (label: string, value: string, y: number, size: number) => {
+      ctx.fillStyle = "#cfe0d6";
+      ctx.font = `400 18px ${BODY}`;
+      ctx.fillText(label, x, y);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `600 ${size}px ${BODY}`;
+      ctx.fillText(value, x + 50, y);
+    };
+    line("A/c", account, 562, 25);
+    line("IFSC", ifsc, 588, 21);
+  });
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+  ctx.fillRect(334, 518, 1.5, 70);
+  ctx.fillRect(left, 602, right - left, 1.5);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `600 20px ${BODY}`;
+  ctx.fillText("tafeemulislam524@gmail.com", left, 627);
+  ctx.textAlign = "right";
+  ctx.fillStyle = LIME;
+  ctx.fillText("Scan to donate by UPI", right, 627);
+
+  drawQr(ctx, 690, 508, 130);
 }
 
 /** Draws the card. The on-screen preview and the PDF both come from here, so they always match. */

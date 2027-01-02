@@ -48,9 +48,10 @@ QR code are in the `tafheemul-islam/site` folder on Cloudinary: do not delete th
 
 ## ID cards
 
-Admin panel -> ID Cards. Name, residence, contact number and photo make a one-sided card (85.6 x 54 mm), saved in
+Admin panel -> ID Cards. Name, residence, contact number and photo make a one-sided card (4 x 3 inches, 101.6 x 76.2 mm), saved in
 `public.id_cards` and downloadable as a PDF at any time. The design is in `src/lib/idCard.ts`; the
-preview and the PDF are drawn by the same code. Photos are private on Cloudinary
+preview and the PDF are drawn by the same code. The bank accounts and the donation QR code on it are in
+`src/lib/donation.ts`; the Donate page takes the accounts from there too. Photos are private on Cloudinary
 (the first ones are in the private `id-card-photos` bucket), and only admins can open them.
 
 The signature and rubber stamp on ID cards and Offline Records receipts are the `signature` and `stamp`
